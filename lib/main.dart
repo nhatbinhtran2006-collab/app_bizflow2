@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
+import 'package:permission_handler/permission_handler.dart';
+import 'package:intl/intl.dart';
 void main() {
   runApp(const BizFlowaApp());
 }
@@ -167,7 +169,6 @@ class _LoginScreenState extends State<LoginScreen> {
                   const EdgeInsets.symmetric(horizontal: 80, vertical: 14),
                 ),
                 onPressed: () {
-                  // 🔥 SỬA LỖI Ở ĐÂY
                   Navigator.pushReplacement(
                     context,
                     MaterialPageRoute(builder: (_) => const Dashboard()),
@@ -188,10 +189,10 @@ class Product {
   String name;
   double price;
   int quantity;
+  String image;
 
-  Product(this.name, this.price, this.quantity);
+  Product(this.name, this.price, this.quantity, this.image);
 }
-
 class Customer {
   String name;
   String phone;
@@ -214,16 +215,28 @@ class Dashboard extends StatefulWidget {
 }
 
 class _DashboardState extends State<Dashboard> {
+  String formatMoney(double money) {
+    final formatter = NumberFormat('#,###', 'vi_VN');
+    return formatter.format(money) + " đ";
+  }
   late stt.SpeechToText _speech;
   bool isListening = false;
   String voiceText = "";
   int menu = 0;
 
   List<Product> products = [
-    Product("Gạo", 15000, 50),
-    Product("Mì", 5000, 100),
-    Product("Nước ngọt", 10000, 40),
+    Product("Gạo", 15000, 50, "assets/images/gao.jpg"),
+    Product("Mì", 5000, 100, "assets/images/mi.jpg"),
+    Product("Nước ngọt", 10000, 40, "assets/images/nuocngot.jpg"),
+    Product("Nước suối", 7000, 80, "assets/images/nuocsuoi.jpg"),
+    Product("Khăn giấy", 12000, 60, "assets/images/khangiay.jpg"),
+    Product("Bia", 15000, 100, "assets/images/bia.jpg"),
+    Product("Thuốc lá", 25000, 40, "assets/images/thuocla.jpg"),
+    Product("Gấu bông", 90000, 20, "assets/images/gaubong.jpg"),
+    Product("Chảo", 180000, 15, "assets/images/chao.jpg"),
+    Product("Nồi", 250000, 10, "assets/images/noi.jpg"),
   ];
+
   List<Customer> customers = [];
   List<List<OrderItem>> orders = [];
   List<OrderItem> currentOrder = [];
@@ -233,7 +246,19 @@ class _DashboardState extends State<Dashboard> {
     super.initState();
     _speech = stt.SpeechToText();
   }
-  void startListening() async {
+  Future<void> startListening() async {
+
+    // ===== 1. XIN QUYỀN MICRO =====
+    PermissionStatus status = await Permission.microphone.request();
+
+    if (!status.isGranted) {
+      setState(() {
+        voiceText = "Bạn chưa cho phép dùng micro!";
+      });
+      return;
+    }
+
+    // ===== 2. KHỞI TẠO SPEECH =====
     bool available = await _speech.initialize();
 
     if (available) {
@@ -247,15 +272,65 @@ class _DashboardState extends State<Dashboard> {
           });
         },
       );
+    } else {
+      setState(() {
+        voiceText = "Không mở được micro!";
+      });
     }
   }
-
   void stopListening() {
     _speech.stop();
     setState(() => isListening = false);
 
     processVoiceToOrder();
   }
+  int parseVietnameseNumber(String text) {
+    Map<String, int> basic = {
+      "không": 0,
+      "một": 1,
+      "hai": 2,
+      "ba": 3,
+      "bốn": 4,
+      "năm": 5,
+      "sáu": 6,
+      "bảy": 7,
+      "tám": 8,
+      "chín": 9,
+    };
+
+    if (text.contains("mười")) {
+      int result = 10;
+
+      for (var e in basic.entries) {
+        if (text.contains("mười " + e.key)) {
+          result = 10 + e.value;
+        }
+      }
+      return result;
+    }
+
+    for (var e in basic.entries) {
+      if (text.contains(e.key + " mươi")) {
+        int result = e.value * 10;
+
+        for (var b in basic.entries) {
+          if (text.contains(e.key + " mươi " + b.key)) {
+            result += b.value;
+          }
+        }
+        return result;
+      }
+    }
+
+    for (var e in basic.entries) {
+      if (text.contains(e.key)) {
+        return e.value;
+      }
+    }
+
+    return 0;
+  }
+
   void processVoiceToOrder() {
     currentOrder.clear();
 
@@ -266,12 +341,21 @@ class _DashboardState extends State<Dashboard> {
 
       int qty = 0;
 
-      RegExp reg = RegExp(r'(\d+)\s*' + name);
-      Match? match = reg.firstMatch(text);
+      // 👉 ưu tiên số dạng 12, 30
+      RegExp digitReg = RegExp(r'\d+');
+      Match? digitMatch = digitReg.firstMatch(text);
 
-      if (match != null) {
-        qty = int.parse(match.group(1)!);
-      } else if (text.contains(name)) {
+      if (digitMatch != null && text.contains(name)) {
+        qty = int.parse(digitMatch.group(0)!);
+      }
+
+      // 👉 nếu không có số thì parse số chữ
+      if (qty == 0 && text.contains(name)) {
+        qty = parseVietnameseNumber(text);
+      }
+
+      // 👉 vẫn không có thì mặc định 1
+      if (qty == 0 && text.contains(name)) {
         qty = 1;
       }
 
@@ -284,7 +368,6 @@ class _DashboardState extends State<Dashboard> {
       menu = 2;
     });
   }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -436,7 +519,7 @@ class _DashboardState extends State<Dashboard> {
         children: [
 
           const Text(
-            "Tổng quan hôm nay 👋",
+            "Tổng quan hôm nay ",
             style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
           ),
 
@@ -476,7 +559,7 @@ class _DashboardState extends State<Dashboard> {
 
               beautifulCard(
                   "Doanh thu",
-                  "${totalRevenue().toStringAsFixed(0)} đ",
+                  formatMoney(totalRevenue()),
                   Icons.attach_money,
                   Colors.green),
             ],
@@ -582,6 +665,7 @@ class _DashboardState extends State<Dashboard> {
                       nameCtrl.text,
                       double.parse(priceCtrl.text),
                       int.parse(qtyCtrl.text),
+                      "https://i.imgur.com/ZQZ9Z8p.png",
                     ));
                   });
                 },
@@ -756,11 +840,12 @@ class _DashboardState extends State<Dashboard> {
           const SizedBox(height: 8),
 
           SizedBox(
-            height: 90,
+            height: 190,
             child: ListView.builder(
               scrollDirection: Axis.horizontal,
               itemCount: products.length,
               itemBuilder: (_, i) {
+
                 var p = products[i];
 
                 return GestureDetector(
@@ -770,18 +855,44 @@ class _DashboardState extends State<Dashboard> {
                         borderRadius: BorderRadius.circular(14)),
                     margin: const EdgeInsets.only(right: 10),
                     child: Container(
-                      width: 120,
-                      padding: const EdgeInsets.all(10),
+                      width: 130,
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(14),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Colors.black12,
+                            blurRadius: 6,
+                            offset: Offset(0, 3),
+                          )
+                        ],
+                      ),
                       child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(p.name,
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.bold)),
+
+                          SizedBox(
+                            height: 90,
+                            child: Image.asset(
+                              p.image,
+                              fit: BoxFit.contain,
+                            ),
+                          ),
+
                           const SizedBox(height: 6),
-                          Text("${p.price} đ",
-                              style:
-                              const TextStyle(color: Colors.blue)),
+
+                          Text(
+                            p.name,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+
+                          Text(
+                            formatMoney(p.price),
+                            style: const TextStyle(color: Colors.blue),
+                          ),
                         ],
                       ),
                     ),
@@ -860,10 +971,8 @@ class _DashboardState extends State<Dashboard> {
                         const SizedBox(width: 10),
 
                         Text(
-                          "${item.product.price * item.qty} đ",
-                          style: const TextStyle(
-                              fontWeight:
-                              FontWeight.bold),
+                          formatMoney(item.product.price * item.qty),
+                          style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
 
                         IconButton(
@@ -886,7 +995,7 @@ class _DashboardState extends State<Dashboard> {
           Align(
             alignment: Alignment.centerRight,
             child: Text(
-              "Tổng tiền: ${totalPrice().toStringAsFixed(0)} đ",
+              "Tổng tiền: ${formatMoney(totalPrice())}",
               style: const TextStyle(
                   fontSize: 22, fontWeight: FontWeight.bold),
             ),
@@ -1013,6 +1122,3 @@ class _DashboardState extends State<Dashboard> {
     );
   }
 }
-
-
-
